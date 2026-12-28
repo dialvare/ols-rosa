@@ -1,0 +1,104 @@
+apiVersion: project.openshift.io/v1
+kind: Project
+metadata:
+  name: checkout-dev
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: checkout-quota
+  namespace: checkout-dev
+spec:
+  hard:
+    pods: "10"
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.cpu: "2"
+    limits.memory: 4Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: checkout-limits
+  namespace: checkout-dev
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 250m
+        memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-api
+  namespace: checkout-dev
+  labels:
+    app: checkout-api
+    app.kubernetes.io/part-of: checkout
+spec:
+  replicas: 6
+  selector:
+    matchLabels:
+      app: checkout-api
+  template:
+    metadata:
+      labels:
+        app: checkout-api
+    spec:
+      containers:
+        - name: api
+          image: registry.access.redhat.com/ubi9/httpd-24:latest
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 250m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout-api
+  namespace: checkout-dev
+spec:
+  selector:
+    app: checkout-api
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: project.openshift.io/v1
+kind: Project
+metadata:
+  name: load-gen
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout-load
+  namespace: load-gen
+  labels:
+    app: checkout-load
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: checkout-load
+  template:
+    metadata:
+      labels:
+        app: checkout-load
+    spec:
+      containers:
+        - name: loader
+          image: registry.access.redhat.com/ubi9/httpd-24:latest
+          command: ["sh", "-c"]
+          args:
+            - while true; do ab -c 50 -t 300 http://checkout-api.checkout-dev.svc.cluster.local/; done

@@ -1,0 +1,134 @@
+# Label openshift-logging for platform Prometheus scraping: without
+# openshift.io/cluster-monitoring=true, the cluster-monitoring Prometheus
+# ignores the ServiceMonitors in this namespace, Vector's /metrics endpoint
+# is never scraped, and "Visualize log collection" finds no throughput data.
+# (Apply with oc apply / console import -- this merges the label onto the
+# existing namespace; oc create would fail with AlreadyExists.)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshift-logging
+  labels:
+    openshift.io/cluster-monitoring: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-collector
+  namespace: openshift-logging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: log-collector-infrastructure-logs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: collect-infrastructure-logs
+subjects:
+  - kind: ServiceAccount
+    name: log-collector
+    namespace: openshift-logging
+# Intentional demo fault: no binding to collect-application-logs, so the
+# forwarder is unauthorized for one of its two inputs -- Logging 6.x treats
+# this as all-or-nothing, so NO logs reach the SIEM until both are bound.
+# This is what Lightspeed should diagnose and fix.
+#
+# Note: this pipeline forwards infrastructure + application logs. Real ROSA
+# audit/control-plane log forwarding is OCM/AWS-level (`rosa create
+# log-forwarder` on HCP, CloudWatch on Classic) and is out of scope here.
+---
+# Stand-in SIEM receiver: siem.example.com is a non-resolvable placeholder
+# (example.com itself resolves per RFC 2606, but arbitrary subdomains like
+# "siem" are NXDOMAIN). Without a real destination, Vector retries forever
+# and "Visualize log collection" always reports a DNS failure, even after
+# the RBAC fault below is fixed. This receiver gives the pipeline somewhere
+# real to deliver to, in-cluster, so logs actually flow for the demo.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: siem-receiver-script
+  namespace: openshift-logging
+data:
+  server.py: |
+    import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _respond(self):
+            length = int(self.headers.get("Content-Length", 0))
+            if length:
+                self.rfile.read(length)
+            self.send_response(200)
+            self.end_headers()
+
+        def do_POST(self):
+            self._respond()
+
+        def do_GET(self):
+            self._respond()
+
+        def log_message(self, fmt, *args):
+            print(fmt % args, flush=True)
+
+    http.server.HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: siem-receiver
+  namespace: openshift-logging
+  labels:
+    app: siem-receiver
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: siem-receiver
+  template:
+    metadata:
+      labels:
+        app: siem-receiver
+    spec:
+      containers:
+        - name: receiver
+          image: registry.access.redhat.com/ubi9/python-311:latest
+          command: ["python3", "/opt/app/server.py"]
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: script
+              mountPath: /opt/app
+      volumes:
+        - name: script
+          configMap:
+            name: siem-receiver-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: siem-receiver
+  namespace: openshift-logging
+spec:
+  selector:
+    app: siem-receiver
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: observability.openshift.io/v1
+kind: ClusterLogForwarder
+metadata:
+  name: instance
+  namespace: openshift-logging
+spec:
+  serviceAccount:
+    name: log-collector
+  outputs:
+    - name: siem-external
+      type: http
+      http:
+        url: http://siem-receiver.openshift-logging.svc.cluster.local:8080/ingest
+  pipelines:
+    - name: cluster-events-to-siem
+      inputRefs: [infrastructure, application]
+      outputRefs: [siem-external]
