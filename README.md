@@ -1,4 +1,6 @@
-# ols-rosa
+# OpenShift Lightspeed on ROSA — AI-assisted troubleshooting demo
+
+Try the hosted version: [Interactive Experience](https://www.redhat.com/en/interactive-demo/openshift-lightspeed-ai-assisted-troubleshooting-rosa?intcmp=RHCTG0250000458742).
 
 Demo assets for running [OpenShift Lightspeed](https://docs.redhat.com/en/documentation/openshift_lightspeed) on a [ROSA (Red Hat OpenShift Service on AWS)](https://docs.redhat.com/en/documentation/openshift_rosa) cluster. The demo walks two personas — a **Developer** and a **Platform Engineer** — through Ask Mode and Troubleshooting Mode conversations with Lightspeed, covering autoscaling, resource quotas, CPU throttling, spot instances, and log forwarding to a SIEM.
 
